@@ -39,6 +39,7 @@ const selectedFile = ref(null)
 const filePreview = ref(null)
 const uploadProgress = ref(0)
 const uploadMessage = ref(null)
+const chunkSize = 2 * 1024 * 1024 // 2 MB per chunk
 
 function triggerFileInput() {
   document.getElementById('fileInput').click()
@@ -75,70 +76,91 @@ function processFile(file) {
   }
 }
 
-function uploadFile() {
+async function uploadFile() {
   if (!selectedFile.value) return
 
   uploadMessage.value = null
-  const formData = new FormData()
-  formData.append('file', selectedFile.value)
+  uploadProgress.value = 0
+  const file = selectedFile.value
+  const totalChunks = Math.ceil(file.size / chunkSize)
 
-  const xhr = new XMLHttpRequest()
-  xhr.open('POST', 'http://localhost/upload-file-vue/scripts/upload-new.php', true) //dev
-  // xhr.open('POST', 'upload-new.php', true) //build-production
+  let currentChunk = 0
+  let offset = 0
+  let response = null
+  while (currentChunk < totalChunks) {
+    const chunk = file.slice(offset, offset + chunkSize)
+    const formData = new FormData()
+    formData.append('file', chunk)
+    formData.append('chunkIndex', currentChunk)
+    formData.append('totalChunks', totalChunks)
+    formData.append('fileName', file.name)
+    try {
+      response = await uploadChunk(formData)
+      if (response.error) {
+        throw new Error(response.message)
+      }
+      uploadProgress.value = Math.round(((currentChunk + 1) / totalChunks) * 100)
+      currentChunk++
+      offset += chunkSize
+    } catch (error) {
+      uploadMessage.value = { text: error.message || 'Pengunggahan file gagal!', type: 'error' }
+      uploadProgress.value = 0
+      return
+    }
+  }
 
-  xhr.upload.addEventListener('progress', (event) => {
-    if (event.lengthComputable) {
-      uploadProgress.value = Math.round((event.loaded / event.total) * 100)
+  uploadMessage.value = {
+    text: `${response.message}<br><br>
+      Tautan untuk email:<br>
+      <a href="${response.path}" style="font-size: 20px;">${response.path}</a>
+      <button class="copy-btn">
+        Salin tautan
+      </button>
+      <div style="padding-top: 10px; font-size: small; color: grey;">Diunggah ${response.file_size}</div>`,
+    type: 'success',
+  }
+
+  nextTick(() => {
+    const copyBtn = document.querySelector('.copy-btn')
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        copyToClipboard(response.path)
+      })
     }
   })
+}
 
-  xhr.onload = function () {
-    if (xhr.status === 200) {
-      let response
-      try {
-        response = JSON.parse(xhr.responseText)
-      } catch (e) {
-        console.error('Parsing error:', e)
-        response = { message: 'File berhasil diunggah', file_name: '', file_size: '', path: '' }
-      }
-      uploadMessage.value = {
-        text: `${response.message}<br><br>
-          Tautan untuk email:<br>
-          <a href="${response.path}" style="font-size: 20px;">${response.path}</a>
-          <button class="copy-btn">
-            Salin tautan
-          </button>
-          <div style="padding-top: 10px; font-size: small; color: grey;">Diunggah ${response.file_size}</div>`,
-        type: 'success',
-      }
+function uploadChunk(formData) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    // xhr.open('POST', 'http://localhost/upload-file-vue/scripts/upload-new.php', true) //dev
+    xhr.open('POST', 'upload-new.php', true) //build-production
 
-      nextTick(() => {
-        const copyBtn = document.querySelector('.copy-btn')
-        if (copyBtn) {
-          copyBtn.addEventListener('click', () => {
-            copyToClipboard(response.path)
-          })
+    xhr.onload = function () {
+      if (xhr.status === 200) {
+        try {
+          const response = JSON.parse(xhr.responseText)
+          resolve(response)
+        } catch (e) {
+          console.error('Parsing error:', e)
+          resolve({ message: 'File berhasil diunggah', file_name: '', file_size: '', path: '' })
         }
-      })
-    } else {
-      try {
-        const response = JSON.parse(xhr.responseText)
-        uploadMessage.value = {
-          text: response.message || 'Pengunggahan file gagal!',
-          type: 'error',
+      } else {
+        try {
+          const response = JSON.parse(xhr.responseText)
+          reject({ message: response.message || 'Pengunggahan file gagal!' })
+        } catch {
+          reject({ message: 'Pengunggahan file gagal!' })
         }
-      } catch {
-        uploadMessage.value = { text: 'Pengunggahan file gagal!', type: 'error' }
       }
-      uploadProgress.value = 0
     }
-  }
 
-  xhr.onerror = function () {
-    uploadMessage.value = { text: 'Terjadi kesalahan saat mengunggah file', type: 'error' }
-  }
+    xhr.onerror = function () {
+      reject({ message: 'Terjadi kesalahan saat mengunggah file' })
+    }
 
-  xhr.send(formData)
+    xhr.send(formData)
+  })
 }
 
 function closeFile() {

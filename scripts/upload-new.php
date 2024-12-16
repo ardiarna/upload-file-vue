@@ -6,8 +6,8 @@ header("Access-Control-Allow-Headers: Content-Type");
 header('Content-Type: application/json');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-  http_response_code(200);
-  exit;
+    http_response_code(200);
+    exit;
 }
 
 // Cek apakah metode yang digunakan adalah POST
@@ -38,25 +38,55 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!is_dir($uploadsDir)) {
             mkdir($uploadsDir, 0777, true);
         }
-
-        // Buat nama file unik
-        $replaceName = str_replace(' ', '_', $file['name']); // Mengganti spasi dengan underscore
-        $fileName = time() . '_' . basename($replaceName);
-        $filePath = $uploadsDir . $fileName;
-
-        // Pindahkan file ke folder uploads
-        if (move_uploaded_file($file['tmp_name'], $filePath)) {
-            $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
-            $link = $protocol . "://" . $_SERVER["SERVER_NAME"] . "/download/" . $fileName;
-            echo json_encode([
-                'message' => $file['name'].' berhasil diunggah.',
-                'file_name' => $fileName,
-                'file_size' => formatFileSize($file['size']),
-                'path' => $link,
-            ]);
+        // Membaca parameter untuk chunking
+        $chunkIndex = isset($_POST['chunkIndex']) ? (int)$_POST['chunkIndex'] : 0;
+        $totalChunks = isset($_POST['totalChunks']) ? (int)$_POST['totalChunks'] : 1;
+        $fileOriginName = isset($_POST['fileName']) ? $_POST['fileName'] : $file['name'];
+        $fileName = str_replace(' ', '_', $fileOriginName);
+        $fileDir = $uploadsDir . pathinfo($fileName, PATHINFO_FILENAME); // Nama folder berdasarkan nama file (tanpa ekstensi)
+        if (!is_dir($fileDir)) {
+            mkdir($fileDir, 0777, true);
+        }
+        // Nama file sementara untuk setiap chunk
+        $tempFilePath = $fileDir . '/' . $fileName . '.part' . $chunkIndex;
+        if (move_uploaded_file($file['tmp_name'], $tempFilePath)) {
+            // Cek apakah ini chunk terakhir
+            if ($chunkIndex + 1 === $totalChunks) {
+                // Jika sudah selesai, gabungkan semua bagian file
+                $finalFilePath = $uploadsDir . $fileName;
+                $finalFile = fopen($finalFilePath, 'wb');
+                // Gabungkan semua chunk
+                for ($i = 0; $i < $totalChunks; $i++) {
+                    $partFilePath = $fileDir . '/' . $fileName . '.part' . $i;
+                    $partFile = fopen($partFilePath, 'rb');
+                    while ($buffer = fread($partFile, 1024)) {
+                        fwrite($finalFile, $buffer);
+                    }
+                    fclose($partFile);
+                    // Hapus chunk setelah digabungkan
+                    unlink($partFilePath);
+                }
+                fclose($finalFile);
+                // Hapus folder chunk setelah penggabungan selesai
+                rmdir($fileDir);
+                $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
+                $link = $protocol . "://" . $_SERVER["SERVER_NAME"] . "/download/" . $fileName;
+                echo json_encode([
+                    'message' => 'File ' . $fileOriginName . ' berhasil diunggah.',
+                    'file_name' => $fileName,
+                    'file_size' => formatFileSize(filesize($finalFilePath)),
+                    'path' => $link,
+                ]);
+            } else {
+                echo json_encode([
+                    'message' => 'Chunk ' . ($chunkIndex + 1) . ' dari ' . $totalChunks . ' berhasil diunggah.',
+                    'chunk_index' => $chunkIndex,
+                    'total_chunks' => $totalChunks,
+                ]);
+            }
         } else {
             http_response_code(500);
-            echo json_encode(['message' => 'Gagal menyimpan file yang diunggah.']);
+            echo json_encode(['message' => 'Gagal menyimpan file potongan yang diunggah.']);
         }
     } else {
         http_response_code(400);
@@ -67,7 +97,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     echo json_encode(['message' => 'Metode tidak diizinkan. Gunakan POST.']);
 }
 
-function formatFileSize($bytes) {
+function formatFileSize($bytes)
+{
     if ($bytes >= 1073741824) {
         $bytes = number_format($bytes / 1073741824, 1) . ' GB';
     } elseif ($bytes >= 1048576) {
@@ -79,5 +110,3 @@ function formatFileSize($bytes) {
     }
     return $bytes;
 }
-
-?>
