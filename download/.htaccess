@@ -1,0 +1,4 @@
+RewriteEngine On
+
+# Jika URL adalah /download/s/KODE, alihkan ke dblink/dblink.php?code=KODE
+RewriteRule ^s/([a-zA-Z0-9]+)$ dblink/dblink.php?code=$1 [L]

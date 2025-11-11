@@ -12,6 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
 
 // Cek apakah metode yang digunakan adalah POST
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $fileDir = null;
     try {
         // Pastikan file terupload
         if (isset($_FILES['file']) && $_FILES['file']['error'] === UPLOAD_ERR_OK) {
@@ -65,13 +66,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     fclose($finalFile);
                     // Hapus folder chunk setelah penggabungan selesai
                     rmdir($fileDir);
+                    $shortCode = createUniqueShortLinkMapping($fileName, $uploadsDir);
                     $protocol = isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] === 'on' ? 'https' : 'http';
+                    $shortLink = $protocol . "://" . $_SERVER["SERVER_NAME"] . "/download/s/" . $shortCode;
                     $link = $protocol . "://" . $_SERVER["SERVER_NAME"] . "/download/" . $fileName;
                     echo json_encode([
                         'message' => 'File ' . $fileOriginName . ' berhasil diunggah.',
                         'file_name' => $fileName,
                         'file_size' => formatFileSize(filesize($finalFilePath)),
-                        'path' => $link,
+                        'path' => $shortLink,
+                        'direct_link' => $link,
                     ]);
                 } else {
                     echo json_encode([
@@ -112,4 +116,41 @@ function formatFileSize($bytes)
         $bytes = $bytes . ' bytes';
     }
     return $bytes;
+}
+
+function generateShortCode($length = 6)
+{
+    $characters = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    $code = '';
+    for ($i = 0; $i < $length; $i++) {
+        $code .= $characters[rand(0, strlen($characters) - 1)];
+    }
+    return $code;
+}
+
+function createUniqueShortLinkMapping($fileName, $uploadDir)
+{
+    $dbLinkDir = $uploadDir . 'dblink/';
+    if (!is_dir($dbLinkDir)) {
+        mkdir($dbLinkDir, 0777, true);
+    }
+
+    $maxAttempts = 10;
+    for ($i = 0; $i < $maxAttempts; $i++) {
+        $shortCode = generateShortCode();
+        $mappingFile = $dbLinkDir . $shortCode . '.txt';
+
+        // Cek apakah kode sudah ada
+        if (!file_exists($mappingFile)) {
+            // Tulis nama file yang sebenarnya ke dalam file mapping
+            if (file_put_contents($mappingFile, $fileName) !== false) {
+                return $shortCode;
+            } else {
+                // Jika gagal menulis file, coba lagi atau throw error
+                error_log("Gagal menulis file mapping: " . $mappingFile);
+                continue;
+            }
+        }
+    }
+    throw new Exception('Gagal membuat kode pendek unik setelah beberapa kali percobaan.');
 }
