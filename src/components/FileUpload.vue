@@ -136,8 +136,8 @@ async function uploadFile() {
 function uploadChunk(formData) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', 'http://localhost/upload-file-vue/scripts/upload-new.php', true) //dev
-    // xhr.open('POST', 'upload-new.php', true) //build-production
+    const API_ENDPOINT = import.meta.env.VITE_API_BASE_URL + '/upload-new.php';
+    xhr.open('POST', API_ENDPOINT, true)
 
     xhr.onload = function () {
       if (xhr.status === 200) {
